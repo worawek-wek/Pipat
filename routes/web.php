@@ -503,6 +503,8 @@ Route::middleware(['auth', 'permission'])->group(function() {
         Route::get('income-expenses/summary', 'summary_IE')->name('income-expenses.summary');    //////////////////////////
         Route::post('income-expenses', 'store')->name('income-expenses.insert');    //////////////////////////
         Route::get('income-expenses/datatable', 'datatable')->name('income-expenses.datatable');    //////////////////////////
+        Route::get('income-expenses/{id}/edit-data', 'edit_data')->name('income-expenses.edit-data'); // ข้อมูลเติมฟอร์มแก้ไขรายจ่าย
+        Route::post('income-expenses/{id}/update', 'update')->name('income-expenses.update'); // แก้ไขรายจ่ายที่เพิ่มจากฟอร์มรายจ่าย
         Route::get('income-expenses/{id}', 'show')->name('income-expenses.show');    //////////////////////////
         Route::get('income-expenses/export/excel', 'exportExcel'); 
     });

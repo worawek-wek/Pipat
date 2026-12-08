@@ -240,6 +240,117 @@ class IncomeExpensesController extends Controller
         // return $data['income_expenses'];
         return view('income-expenses/view-expenses', $data);
     }
+    /** รายจ่ายที่แก้ไขได้ = ของสาขานี้ + เพิ่มจากฟอร์มรายจ่าย (IncomeExpenses::isManualExpense) */
+    private function find_manual_expense($id)
+    {
+        $row = IncomeExpenses::where('ref_branch_id', session("branch_id"))->with('receipt')->find($id);
+
+        return ($row && $row->isManualExpense()) ? $row : null;
+    }
+
+    /** ข้อมูลรายจ่ายสำหรับเติมฟอร์มแก้ไข */
+    public function edit_data($id)
+    {
+        $row = $this->find_manual_expense($id);
+        if (!$row) {
+            return response()->json(['message' => 'รายการนี้แก้ไขไม่ได้'], 404);
+        }
+
+        $image_url = function ($name) {
+            return ($name && file_exists(public_path('upload/expenses/' . $name))) ? '/upload/expenses/' . rawurlencode($name) : null;
+        };
+
+        return response()->json([
+            'id'               => $row->id,
+            'label'            => $row->label,
+            'amount'           => $row->amount + 0,
+            'payment_channel'  => (int) $row->payment_channel,
+            'time'             => $row->time ? date('H:i', strtotime($row->time)) : '',
+            'date'             => date('d/m/Y', strtotime($row->date)),
+            'ref_room_id'      => (string) ($row->ref_room_id ?: 0),
+            'room_name'        => $row->room->name ?? null,
+            'proof_of_payment' => $image_url($row->proof_of_payment),
+            'payment_voucher'  => $image_url($row->payment_voucher),
+        ]);
+    }
+
+    /** แก้ไขรายจ่าย (เฉพาะที่เพิ่มจากฟอร์มรายจ่าย) + ใบเสร็จ/รายการใบเสร็จที่ store() สร้างคู่กัน */
+    public function update(Request $request, $id)
+    {
+        $row = $this->find_manual_expense($id);
+        if (!$row) {
+            return response()->json(['errors' => ['id' => ['รายการนี้แก้ไขไม่ได้']]], 422);
+        }
+
+        $image_rule = 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:2048';
+        $request->validate([
+            'label'            => 'required',
+            'amount'           => 'required|numeric|min:0',
+            'date'             => 'required|date_format:d/m/Y',
+            'proof_of_payment' => $image_rule,
+            'payment_voucher'  => $image_rule,
+        ], [
+            'label.required'   => 'กรุณากรอกรายละเอียด',
+            'amount.required'  => 'กรุณากรอกจำนวนเงิน',
+            'amount.numeric'   => 'จำนวนเงินต้องเป็นตัวเลข',
+            'amount.min'       => 'จำนวนเงินต้องไม่ติดลบ',
+            'date.required'    => 'กรุณาเลือกวันที่',
+            'date.date_format' => 'รูปแบบวันที่ไม่ถูกต้อง (วัน/เดือน/ปี)',
+            'image'            => 'ไฟล์ที่เลือกต้องเป็นรูปภาพเท่านั้น',
+            'mimes'            => 'รูปภาพต้องเป็นไฟล์ประเภท: jpeg, png, jpg, gif หรือ webp',
+            'max'              => 'ขนาดไฟล์รูปภาพต้องไม่เกิน 2MB',
+        ]);
+
+        $date = Carbon::createFromFormat('d/m/Y', $request->date)->format('Y-m-d');
+
+        DB::beginTransaction();
+        try {
+            $row->label  =  $request->label;
+            $row->amount  =  $request->amount;
+            $row->payment_channel  =  $request->payment_channel ?? $row->payment_channel;
+            $row->time  =  $request->time ?: $row->time;
+            $row->date  =  $date;
+            $row->ref_room_id  =  $request->ref_room_id;
+
+            // รูปใหม่ทับชื่อไฟล์ในฐานข้อมูล (ไม่เลือกไฟล์ = ใช้รูปเดิม)
+            $uploads = [];
+            foreach (['proof_of_payment', 'payment_voucher'] as $field) {
+                if ($file = $request->file($field)) {
+                    $original = $file->getClientOriginalName();
+                    $file_name = pathinfo($original, PATHINFO_FILENAME) . rand() . '.' . pathinfo($original, PATHINFO_EXTENSION);
+                    $row->{$field} = $file_name;
+                    $uploads[] = [$file, $file_name];
+                }
+            }
+            $row->save();
+
+            // ใบเสร็จที่ store() สร้างคู่กับรายจ่าย ต้องตรงกับข้อมูลใหม่ (ตารางใช้ช่องทาง/วันที่ของใบเสร็จก่อน)
+            $receipt = $row->receipt;
+            $receipt->ref_room_id  =  $request->ref_room_id;
+            $receipt->payment_channel  =  $row->payment_channel ?? 0;
+            $receipt->payment_date  =  $date;
+            $receipt->save();
+
+            // รายจ่ายจากฟอร์มมีรายการใบเสร็จแถวเดียว (title = รายละเอียด, price = จำนวนเงิน)
+            $pay_lists = PaymentList::where('ref_payment_id', $receipt->id)->where('document_type', 2)->get();
+            if ($pay_lists->count() == 1) {
+                $pay_lists[0]->title  =  $request->label;
+                $pay_lists[0]->price  =  $request->amount;
+                $pay_lists[0]->save();
+            }
+
+            foreach ($uploads as [$file, $file_name]) {
+                $file->move("upload/expenses/", $file_name);
+            }
+
+            DB::commit();
+            return 1;
+        } catch (\Throwable $err) {
+            DB::rollBack();
+            report($err);
+            return response()->json(['errors' => ['save' => ['บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง']]], 500);
+        }
+    }
     public function summary_IE(Request $request)
     {
         $data = $this->income_expenses_summary($request);

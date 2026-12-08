@@ -191,6 +191,17 @@ class IncomeExpenses extends Model
      * ยอดใบนี้ = เงินประกัน − รายการหัก → ติดลบ = เก็บเงินผู้เช่าเพิ่ม (รายรับ) / บวก = คืนเงินประกัน (รายจ่าย)
      * จึงต้องกลับเครื่องหมายเมื่อนับเป็นรายรับ (เหมือน confirm_by_ceo ใน Controller)
      */
+    public function isManualExpense(): bool
+    {
+        // รายจ่ายที่เพิ่มจากฟอร์ม "เพิ่มรายจ่าย" (IncomeExpensesController::store): ใบเสร็จที่ผูกไว้ไม่มีประเภท/สัญญา/บิล
+        // รายจ่ายที่ระบบสร้างเอง (ใบย้ายออก, ยกเลิกใบเสร็จ ฯลฯ) ผูกกับใบเสร็จจริงของสัญญา → ห้ามแก้ไขจากหน้านี้
+        return (int) $this->type === self::TYPE_EXPENSES
+            && $this->receipt
+            && (int) $this->receipt->ref_type_id === 0
+            && (int) $this->receipt->ref_contract_id === 0
+            && (int) $this->receipt->ref_rent_bill_id === 0;
+    }
+
     public function isMoveOutSummary(): bool
     {
         return $this->receipt && (int) $this->receipt->ref_type_id === 7;

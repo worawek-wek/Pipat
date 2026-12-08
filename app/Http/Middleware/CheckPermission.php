@@ -143,6 +143,10 @@ class CheckPermission
         'GET renter/old/datatable'                 => Permission::RENTER_VIEW,           // [อนุมาน]
         'POST room/insert-or-update-renter'        => Permission::RENTER_EDIT,           // [ยืนยันจาก UI] บล็อกผู้เช่าใน room/view ถูกซ่อนด้วยสิทธิ์นี้
 
+        // ---- รายรับ-รายจ่าย: แก้ไขรายจ่ายที่เพิ่มจากฟอร์มรายจ่าย ----
+        'GET income-expenses/{id}/edit-data'       => Permission::EXPENSES_EDIT,
+        'POST income-expenses/{id}/update'         => Permission::EXPENSES_EDIT,
+
         // ---- บุคลากร ---- (setting/user ถูกยกเว้นจากเมนูตั้งค่าหอพักใน EXCLUDED_PREFIXES จึงต้องผูกที่นี่)
         'DELETE setting/user/{id}'                 => Permission::MENU_USER,             // [ยืนยันจาก UI] ปุ่มลบบุคลากรออกจากสาขาใน user/index
     ];

@@ -7,6 +7,36 @@
     @include('layout/inc_header')
     <title>Dashboard - CRM | Vuexy - Bootstrap Admin Template</title>
 </head>
+{{-- overlay ตอนกดบันทึกรายรับ/รายจ่าย (แบบเดียวกับหน้าบิล) --}}
+<div id="loadingOverlay" style="display: none;">
+    <div class="ie-spinner"></div>
+</div>
+<style>
+    #loadingOverlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(234, 244, 255, 0.8);
+        z-index: 9999;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+    }
+    .ie-spinner {
+        border: 8px solid #f3f3f3;
+        border-top: 8px solid #54BAB9;
+        border-radius: 50%;
+        width: 60px;
+        height: 60px;
+        animation: ie-spin 1s linear infinite;
+    }
+    @keyframes ie-spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+    }
+</style>
 <style>
     .new_box .col-md-6 {
         padding: 5px 12px;
@@ -273,7 +303,7 @@
             <div class="modal-content rounded-0">
                 <div class="modal-header rounded-0">
                     <span class="modal-title">
-                        <span class="h5" style="color: white;">เพิ่มรายจ่าย</span>
+                        <span class="h5" style="color: white;" id="expenses_modal_title">เพิ่มรายจ่าย</span>
                     </span>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
@@ -612,6 +642,7 @@
         }
 
         function view(id){
+            $('#insurance').modal('show'); // แถวในตารางไม่มี data-bs-toggle แล้ว (ดู table.blade)
             $.ajax({
                 type: "GET",
                 url: "{{ $page_url }}/"+id,
@@ -645,6 +676,69 @@
             });
         }
 
+        // รีเซตฟอร์มรายรับ/รายจ่ายหลังบันทึก: form.reset() ล้างแค่ช่องกรอก ไม่ลบแถวที่กดเพิ่ม ไม่รีเซตยอดรวม/select2/รูปพรีวิว/วันที่ flatpickr
+        function resetIEForm(formSelector) {
+            var $form = $(formSelector);
+            $form[0].reset();
+            // แถวที่กดเพิ่มรายการ/เพิ่มส่วนลด (เหลือไว้แค่แถวแรก)
+            $form.find('#discount-table tbody tr').not(':first').remove();
+            if ($form.find('.total-price').length) { calculatePrice(); }
+            // select2: อัปเดตเฉพาะหน้าตา ไม่ยิง onchange ของ select (เช่น get_room_rental)
+            $form.find('select').trigger('change.select2');
+            // รูปพรีวิวหลักฐาน
+            $form.find('img[id^="preview_"]').attr('src', '').hide();
+            // วันที่กลับเป็นวันนี้
+            $form.find('input[name="date"]').each(function () {
+                if (this._flatpickr) { this._flatpickr.setDate(new Date(), false); }
+            });
+        }
+        // ---- แก้ไขรายจ่าย: ใช้ modal เดียวกับ "เพิ่มรายจ่าย" (ieEditId มีค่า = โหมดแก้ไข) ----
+        var ieEditId = null;
+        function setExpenseFormMode(id) {
+            ieEditId = id;
+            $('#expenses_modal_title').text(id ? 'แก้ไขรายจ่าย' : 'เพิ่มรายจ่าย');
+        }
+        function editExpense(id, ev) {
+            if (ev) { ev.stopPropagation(); }
+            $.ajax({
+                type: 'GET',
+                url: '{{ $page_url }}/' + id + '/edit-data',
+                beforeSend: function() { document.getElementById('loadingOverlay').style.display = 'flex'; },
+                complete: function() { document.getElementById('loadingOverlay').style.display = 'none'; },
+                success: function(d) {
+                    var $form = $('#insert_expenses');
+                    resetIEForm('#insert_expenses');
+                    setExpenseFormMode(d.id);
+                    $form.find('[name="label"]').val(d.label);
+                    $form.find('[name="amount"]').val(d.amount);
+                    $form.find('[name="payment_channel"][value="' + d.payment_channel + '"]').prop('checked', true);
+                    $form.find('[name="time"]').val(d.time);
+                    var dateEl = $form.find('[name="date"]')[0];
+                    if (dateEl._flatpickr) { dateEl._flatpickr.setDate(d.date, false, 'd/m/Y'); } else { dateEl.value = d.date; }
+                    // ห้องที่ถูกลบแล้วไม่อยู่ในตัวเลือก → เติมให้ ไม่งั้นบันทึกแล้วห้องจะหาย
+                    var $room = $('#selectRoom');
+                    if (!$room.find('option').filter(function () { return this.value == d.ref_room_id; }).length) {
+                        $room.append($('<option data-ie-temp="1">').val(d.ref_room_id).text(d.room_name || 'ห้องที่ถูกลบ'));
+                    }
+                    $room.val(d.ref_room_id).trigger('change.select2');
+                    if (d.proof_of_payment) { $('#preview_proof').attr('src', d.proof_of_payment).show(); }
+                    if (d.payment_voucher) { $('#preview_voucher').attr('src', d.payment_voucher).show(); }
+                    $('#expenses').modal('show');
+                },
+                error: function() {
+                    Swal.fire('รายการนี้แก้ไขไม่ได้', '', 'error');
+                }
+            });
+        }
+        // ปิด modal ตอนอยู่โหมดแก้ไข → ล้างฟอร์มกลับเป็นโหมดเพิ่ม (ไม่งั้นกด "เพิ่มรายจ่าย" แล้วเจอข้อมูลเก่า)
+        $('#expenses').on('hidden.bs.modal', function () {
+            if (ieEditId) {
+                resetIEForm('#insert_expenses');
+                $('#selectRoom option[data-ie-temp]').remove();
+                setExpenseFormMode(null);
+            }
+        });
+
         $('#insert_expenses').submit(function(event) {
             event.preventDefault(); // ป้องกันการส่งฟอร์มปกติ
             if(!this.checkValidity()) {
@@ -656,7 +750,7 @@
             // return alert(123);
             Swal.fire({
                 title: 'ยืนยันการดำเนินการ?',
-                text: 'คุณต้องการเพิ่มรายจ่ายหรือไม่?',
+                text: ieEditId ? 'คุณต้องการบันทึกการแก้ไขรายจ่ายหรือไม่?' : 'คุณต้องการเพิ่มรายจ่ายหรือไม่?',
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonText: 'ตกลง',
@@ -668,16 +762,22 @@
                 }
             }).then((result) => {
                 if (result.isConfirmed) {
+                    var editingId = ieEditId; // โหมดแก้ไข → ยิงไป update ของรายการนั้น
                     $.ajax({
-                        url: '{{$page_url}}', // เปลี่ยน URL เป็นจุดหมายที่ต้องการ
+                        url: editingId ? '{{$page_url}}/' + editingId + '/update' : '{{$page_url}}',
                         type: 'POST',
                         data: formData,
                         contentType: false, // ไม่ต้องกำหนด contentType
                         processData: false, // ไม่ต้องแปลงข้อมูล FormData
+                        // overlay ระหว่างรอบันทึก กันกดซ้ำ; ปิดเสมอทั้งสำเร็จและ error
+                        beforeSend: function() { document.getElementById('loadingOverlay').style.display = 'flex'; },
+                        complete: function() { document.getElementById('loadingOverlay').style.display = 'none'; },
                         success: function(response) {
                             if(response == true){
-                                $('#insert_expenses')[0].reset();
-                                Swal.fire('เพิ่มรายจ่ายเรียบร้อยแล้ว', '', 'success');
+                                resetIEForm('#insert_expenses');
+                                $('#selectRoom option[data-ie-temp]').remove();
+                                setExpenseFormMode(null);
+                                Swal.fire(editingId ? 'แก้ไขรายจ่ายเรียบร้อยแล้ว' : 'เพิ่มรายจ่ายเรียบร้อยแล้ว', '', 'success');
                                 $('#expenses').modal('hide');
                                 loadData(page);
                             }
@@ -734,10 +834,12 @@
                         data: formData,
                         contentType: false, // ไม่ต้องกำหนด contentType
                         processData: false, // ไม่ต้องแปลงข้อมูล FormData
+                        // overlay ระหว่างรอบันทึก กันกดซ้ำ; ปิดเสมอทั้งสำเร็จและ error
+                        beforeSend: function() { document.getElementById('loadingOverlay').style.display = 'flex'; },
+                        complete: function() { document.getElementById('loadingOverlay').style.display = 'none'; },
                         success: function(response) {
                             if(response == true){
-                                $('#insert_income')[0].reset();
-                                $('#preview_income_proof').attr('src', '').hide();
+                                resetIEForm('#insert_income');
                                 Swal.fire('เพิ่มรายรับเรียบร้อยแล้ว', '', 'success');
                                 $('#income').modal('hide');
                                 loadData(page);

@@ -153,4 +153,22 @@
             @endif
         </div>
     @endif
+    {{-- สลิปของใบเสร็จที่ผูกไว้ (แนบตอนรับชำระแบบโอนเงิน) — รูปที่แนบกับรายการเองแสดงอยู่ด้านบนแล้ว --}}
+    @php
+        $receiptSlip = $income_expenses->receipt->evidence_of_money_transfer ?? null;
+    @endphp
+    @if (!empty($receiptSlip) && file_exists(public_path('upload/receipt/' . $receiptSlip)))
+        <div class="mt-3">
+            <label class="form-label h4 d-block">สลิปโอนเงิน</label>
+            <a href="/upload/receipt/{{ rawurlencode($receiptSlip) }}" target="_blank">
+                <img src="/upload/receipt/{{ rawurlencode($receiptSlip) }}" style="max-width: 50%;">
+            </a>
+        </div>
+    @elseif (!empty($receiptSlip))
+        {{-- ใบเสร็จมีชื่อไฟล์สลิป แต่ไม่มีไฟล์ในเครื่องนี้ (เช่น เครื่องพัฒนาที่ไม่ได้ดึงรูปจากระบบจริงมา) --}}
+        <div class="mt-3">
+            <label class="form-label h4 d-block">สลิปโอนเงิน</label>
+            <span class="text-muted"><i class="ti ti-photo-off me-1"></i>ไม่พบไฟล์สลิป</span>
+        </div>
+    @endif
 </div>

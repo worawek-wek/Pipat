@@ -12,7 +12,9 @@
             'border:1px solid #d9dee3;border-radius:.375rem;cursor:zoom-in}' +
         '.file-img-preview-remove{position:absolute;top:-8px;right:-8px;width:22px;height:22px;padding:0;' +
             'border:0;border-radius:50%;background:#ff3e1d;color:#fff;font-size:16px;line-height:22px;' +
-            'cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.3)}';
+            'cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.3)}' +
+        // หน้าที่มีรูปตัวอย่างของตัวเองอยู่แล้ว (preview-container / img#preview...) → ซ่อนของเดิม ให้เหลือรูปเดียว
+        '.file-img-preview~.preview-container,.file-img-preview~img[id^="preview"]{display:none!important}';
     document.head.appendChild(style);
 
     function getBox(input) {

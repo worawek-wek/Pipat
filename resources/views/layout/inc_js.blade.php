@@ -116,7 +116,7 @@
 
     <script src="assets/js/extended-ui-sweetalert2.js"></script> --}}
 
-    <script src="assets/js/image-preview.js"></script>
+    <script src="assets/js/image-preview.js?v=2"></script>
 
     <!-- Main JS -->
     <script src="assets/js/main.js"></script>

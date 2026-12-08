@@ -27,11 +27,18 @@ id="DataTables_Table_0" aria-describedby="DataTables_Table_0_info">
         <th class="text-center">
             โดย
         </th>
+        {{-- แก้ไขได้เฉพาะรายจ่ายที่เพิ่มจากฟอร์มรายจ่าย (IncomeExpenses::isManualExpense) --}}
+        @can('permission', \App\Models\Permission::EXPENSES_EDIT)
+        <th class="text-center">
+            แก้ไข
+        </th>
+        @endcan
     </tr>
 </thead>
 <tbody>
     @forelse ($list_data as $key => $row)
-    <tr class="odd" style="cursor: pointer" data-bs-toggle="modal" data-bs-target="#insurance" onclick="view({{ $row->id }})">
+    {{-- ไม่ใช้ data-bs-toggle ที่แถว: Bootstrap จับคลิกแบบ capture ปุ่มแก้ไขในแถว stopPropagation ไม่ทัน → modal รายละเอียดเปิดซ้อน; view() เปิด modal เองแทน --}}
+    <tr class="odd" style="cursor: pointer" onclick="view({{ $row->id }})">
         <td class="text-center">{{ date('d/m/Y', strtotime($row->date)) }}</td>
         {{-- <td class="text-center">RC202404000121</td> --}}
         <td class="text-center">{{ $row->receipt->receipt_number ?? '-' }}</td>
@@ -70,6 +77,16 @@ id="DataTables_Table_0" aria-describedby="DataTables_Table_0_info">
             @endif
         </td>
         <td class="text-center">{{ $row->user->name }}</td>
+        @can('permission', \App\Models\Permission::EXPENSES_EDIT)
+        <td class="text-center">
+            @if ($row->isManualExpense())
+                {{-- event ส่งไปให้ stopPropagation: ไม่ให้คลิกทะลุไปเปิด modal รายละเอียดของแถว --}}
+                <button type="button" class="btn btn-sm btn-icon btn-label-warning" title="แก้ไขรายจ่าย" onclick="editExpense({{ $row->id }}, event)">
+                    <i class="ti ti-pencil"></i>
+                </button>
+            @endif
+        </td>
+        @endcan
     </tr>
     @empty
         <tr>

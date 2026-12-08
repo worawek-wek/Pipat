@@ -836,6 +836,17 @@ class SystemWriteFlowTest extends TestCase
             $this->need($split, 'ใบเสร็จแบ่งจ่าย');
             $this->check('แบ่งจ่าย 1,000 โอนเงิน: ใบเสร็จรอคอนเฟิร์ม (2) มีสลิป', (int) $split->ref_status_id === 2 && (int) $split->payment_channel === 2 && !empty($split->evidence_of_money_transfer),
                 $split->only(['ref_status_id', 'payment_channel', 'evidence_of_money_transfer']));
+            // หน้า รายรับ-รายจ่าย: ตารางและหน้ารายละเอียดต้องแสดงสลิปของใบเสร็จ
+            $ieSplit = IncomeExpenses::where('ref_receipt_id', $split->id)->first();
+            if ($ieSplit) {
+                $slipUrl = '/upload/receipt/'.rawurlencode($split->evidence_of_money_transfer);
+                $det =$this->actingAs($this->user)->withSession(['branch_id' => $this->branch->id])->get('/income-expenses/'.$ieSplit->id);
+                $this->check('รายรับ-รายจ่าย: หน้ารายละเอียดแสดงสลิปโอนเงินของใบเสร็จ',
+                    $det->getStatusCode() === 200 && str_contains($det->getContent(), 'สลิปโอนเงิน') && str_contains($det->getContent(), $slipUrl),
+                    ['detail' => $det->getStatusCode()]);
+            } else {
+                self::$report[] = '       ข้อสังเกต: ใบเสร็จแบ่งจ่ายยังไม่มีแถวรายรับ-รายจ่าย จึงไม่ได้ตรวจการแสดงสลิป';
+            }
             self::$report[] = '       ข้อสังเกต: แบ่งจ่าย 1,000 จากยอดบิล '.$bill->fresh()->total.' -> บิลสถานะ = '.$bill->fresh()->ref_status_id;
             $this->hit('POST', 'bill/delete-receipt/{receipt_id}', ['receipt_id' => $split->id]);
             $this->check('ลบใบเสร็จ: ใบเสร็จและรายรับหายไป บิลกลับเป็นค้างชำระ (7)',
