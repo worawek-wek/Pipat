@@ -1,0 +1,565 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Controllers\Controller;
+use App\Http\Controllers\LeaveController;
+use App\Models\User;
+use App\Models\Contract;
+use App\Models\Receipt;
+use App\Models\Building;
+use App\Models\RentBill;
+use App\Models\Setting_bill;
+use App\Models\RoomHasService;
+use App\Models\Floor;
+use App\Models\Room;
+use App\Models\Branch;
+use App\Models\Renter;
+use App\Models\Province;
+use App\Models\District;
+use App\Models\IncomeExpenses;
+use App\Models\Subdistrict;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Http;
+use Carbon\Carbon;
+
+class PDFController extends Controller
+{
+    /**
+     * Display a listing of the resource.
+     *
+     * @return \Illuminate\Http\Response
+     */
+    public function index($receipt_id)
+    {
+        $data['receipt'] = Receipt::find($receipt_id);
+
+        return view('pdf/index', $data);
+    }
+    
+    public function receipt_all($receipt_all_id)
+    {
+        // File::cleanDirectory(public_path('pdf')); // ลบไฟล์ทั้งหมด แต่คงโฟลเดอร์ไว้
+
+        $receipt_all_id = explode(',', $receipt_all_id);
+        $html = '';
+        // return $receipt_all_id;
+        foreach($receipt_all_id as $key => $id){
+            $last = 0;
+            if($key === array_key_last($receipt_all_id)){
+                $last = 1;
+            }
+            $html .= $this->receipt($id, $last)->render();
+        }
+        return $html;
+
+        return response()->json([
+            'message' => 'PDF ถูกสร้างเรียบร้อย',
+            'file_url' => asset('pdf/' . $fileName),
+            'html' => $html,
+            'file_name' => $fileName
+        ]);
+        // return $pdf;
+    }
+
+    
+    public function invoice_all($invoice_all_id)
+    {
+        // File::cleanDirectory(public_path('pdf')); // ลบไฟล์ทั้งหมด แต่คงโฟลเดอร์ไว้
+
+        $invoice_all_id = explode(',', $invoice_all_id);
+        $html = '';
+        // return $invoice_all_id;
+        foreach($invoice_all_id as $key => $id){
+            $last = 0;
+            if($key === array_key_last($invoice_all_id)){
+                $last = 1;
+            }
+            $html .= $this->invoice($id, $last)->render();
+        }
+        return $html;
+        
+        return response()->json([
+            'message' => 'PDF ถูกสร้างเรียบร้อย',
+            'file_url' => asset('pdf/' . $fileName),
+            'html' => $html,
+            'file_name' => $fileName
+        ]);
+        // return $pdf;
+    }
+
+    public function receipt($receipt_id, $last = 1)
+    {
+        $receipt = Receipt::find($receipt_id);
+        $data['setting_bill'] = Setting_bill::forRoom($receipt->ref_room_id);
+        $data['receipt'] = $receipt;
+        $data['branch'] = Branch::find(session("branch_id"));
+        $data['renter'] = Renter::find($receipt->ref_renter_id);
+        $data['amount_thai'] = $this->convertToThaiBaht($receipt->total_amount);
+        $data['last'] = $last;
+
+        return view('pdf/receipt', $data);
+    }
+    // ใบย้ายห้อง: ห้องเดิม / ห้องที่ย้าย / วันที่ย้าย + รายการใบเสร็จย้ายห้อง (ถ้ามี)
+    public function change_room($room_change_id)
+    {
+        $room_change = \App\Models\RoomChange::with(['old_room', 'new_room', 'renter', 'receipt.payment_list', 'receipt.user', 'user'])->findOrFail($room_change_id);
+        $receipt = $room_change->receipt;
+        if ($receipt && $receipt->ref_status_id == 6) {
+            $receipt = null; // ใบเสร็จถูกยกเลิก ไม่แสดงรายการ
+        }
+
+        $old_building = @$room_change->old_room->floor->building;
+        $new_building = @$room_change->new_room->floor->building;
+        $contract = Contract::find($room_change->ref_contract_id);
+
+        // แยกรายการใบเสร็จลงช่องของเอกสาร: ค่าย้าย / ค่าน้ำ / ค่าไฟ / รายการอื่น (1-5...)
+        $items = $receipt ? $receipt->payment_list : collect();
+        $data['fee']      = $items->first(fn ($i) => $i->title === 'ค่าย้ายห้อง' && $i->discount == 0);
+        $data['water']    = $items->first(fn ($i) => $i->discount == 0 && str_starts_with($i->title, 'ค่าน้ำ'));
+        $data['electric'] = $items->first(fn ($i) => $i->discount == 0 && str_starts_with($i->title, 'ค่าไฟฟ้า'));
+        $data['others']   = $items->reject(fn ($i) => in_array($i->id, array_filter([@$data['fee']->id, @$data['water']->id, @$data['electric']->id])))->values();
+
+        $data['room_change'] = $room_change;
+        $data['receipt'] = $receipt;
+        $data['renter'] = $room_change->renter;
+        $data['branch'] = Branch::find(@$new_building->ref_branch_id) ?? Branch::find(session("branch_id"));
+        $data['old_building'] = $old_building;
+        $data['new_building'] = $new_building;
+        $data['deposit'] = @$contract->security_deposit;
+        $data['month_thai'] = ["", "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
+
+        return view('pdf/change-room', $data);
+    }
+    // $last = 1 คือใบสุดท้าย จะไม่แปะ page-break ท้ายใบ (พิมพ์ใบเดียวถือเป็นใบสุดท้ายเสมอ กันหน้าว่างเกิน)
+    public function invoice($invoice_id, $last = 1)
+    {
+        $invoice = RentBill::find($invoice_id);
+        $data['setting_bill'] = Setting_bill::forRoom($invoice->ref_room_id);
+        
+        $receipt_rent_room_deducted = Receipt::where('ref_contract_id', $invoice->ref_contract_id)->where('payment_channel', 3)->where('ref_type_id', 1)->where('paid_on_checkout', 1)->where('ref_status_id', '!=', 6)->latest()->get(); // ใบเสร็จค่าเช่าห้อง ที่ชำระโดย หักจากเงินประกัน (ไม่นับใบเสร็จที่ยกเลิก)
+        $receipt_rent_room_not_deducted = Receipt::where('ref_contract_id', $invoice->ref_contract_id)->where('payment_channel', '!=', 3)->where('ref_type_id', 1)->where('paid_on_checkout', 1)->where('ref_status_id', '!=', 6)->latest()->get(); // ใบเสร็จค่าเช่าห้อง ที่ชำระปกติ ไม่ หักจากเงินประกัน (ไม่นับใบเสร็จที่ยกเลิก)
+
+        $receipt_move_out_deducted = Receipt::where('ref_contract_id', $invoice->ref_contract_id)->where('ref_type_id', 4)->where('payment_channel', 3)->where('ref_status_id', '!=', 6)->latest()->first(); // ใบเสร็จย้ายออก ที่ชำระโดย หักจากเงินประกัน (ไม่นับใบเสร็จที่ยกเลิก)
+        $receipt_bad_debt_deducted = Receipt::where('ref_contract_id', $invoice->ref_contract_id)->where('ref_type_id', 5)->where('ref_status_id', '!=', 6)->latest()->first(); // ใบเสร็จ หนี้สูญ ผู้เช่าหนี (ไม่นับใบเสร็จที่ยกเลิก)
+        $receipt_move_out_not_deducted = Receipt::where('ref_contract_id', $invoice->ref_contract_id)->where('payment_channel', '!=', 3)->where('ref_type_id', 4)->where('ref_status_id', '!=', 6)->latest()->first(); // ใบเสร็จย้ายออก ที่ชำระปกติ ไม่ หักจากเงินประกัน (ไม่นับใบเสร็จที่ยกเลิก)
+        
+        $invoice_contract = RentBill::where('ref_contract_id', $invoice->ref_contract_id)->where('ref_type_id', 6)->latest()->first(); // บิลเงินประกันคืนผู้เช่า
+
+        $data['invoice'] = $invoice;
+        $data['receipt_rent_room_deducted'] = $receipt_rent_room_deducted;
+        $data['receipt_rent_room_not_deducted'] = $receipt_rent_room_not_deducted;
+        $data['receipt_move_out_deducted'] = $receipt_move_out_deducted;
+        $data['receipt_bad_debt_deducted'] = $receipt_bad_debt_deducted;
+        $data['receipt_move_out_not_deducted'] = $receipt_move_out_not_deducted;
+        $data['invoice_contract'] = $invoice_contract;
+
+        $data['branch'] = Branch::find(session("branch_id"));
+        $data['renter'] = Renter::find($invoice->room_for_rent->ref_renter_id);
+        $data['amount_thai'] = $this->convertToThaiBaht($invoice->total_amount);
+        $data['last'] = $last;
+
+        if(in_array($invoice->ref_type_id, [7])){
+        // คำนวนยอดสรุปการย้ายออก เริ่ม
+            $receipt_rent_room_deducted_total = $receipt_rent_room_deducted->sum('total_amount') ?? 0; // ยอดใบเสร็จค่าเช่าห้อง ที่ชำระโดย หักจากเงินประกัน
+            $data['receipt_rent_room_deducted_total'] = $receipt_rent_room_deducted_total;
+
+            if($invoice->receipt[0]->move_out_type == 1){
+                $receipt_move_out_deducted_total = $receipt_move_out_deducted->total_amount ?? 0; // ยอดใบเสร็จค่าเช่าห้อง ที่ชำระโดย หักจากเงินประกัน
+                $data['receipt_move_out_deducted_total'] = $receipt_move_out_deducted_total;
+                $cal = $invoice_contract->total_amount-$receipt_move_out_deducted_total-$receipt_rent_room_deducted_total; // บิลเงินประกันคืนผู้เช่า ลบ ยอดใบเสร็จ ที่ชำระโดย หักจากเงินประกัน
+                
+                $data['cal'] = $cal;
+                $data['amount_thai'] = $this->convertToThaiBaht(abs($cal));
+        // คำนวนยอดสรุปการย้ายออก จบ
+                return view('pdf/move-out', $data);
+            }else{
+                $receipt_bad_debt_deducted_total = $receipt_bad_debt_deducted->total_amount ?? 0; // ยอดใบเสร็จค่าเช่าห้อง ที่ชำระโดย หักจากเงินประกัน
+                $data['receipt_bad_debt_deducted_total'] = $receipt_bad_debt_deducted_total;
+                $cal = $invoice_contract->total_amount-$receipt_bad_debt_deducted_total-$receipt_rent_room_deducted_total; // บิลเงินประกันคืนผู้เช่า ลบ ยอดใบเสร็จ ที่ชำระโดย หักจากเงินประกัน
+                
+                $data['cal'] = $cal;
+                $data['amount_thai'] = $this->convertToThaiBaht(abs($cal));
+                return view('pdf/bad-debt', $data);
+            }
+        }
+            return view('pdf/invoice', $data);
+    }
+    public function move_out_not_yet_recorded($invoice_id)
+    {
+        $invoice = RentBill::find($invoice_id);
+        $data['setting_bill'] = Setting_bill::forRoom($invoice->ref_room_id);
+        
+        $receipt_rent_room_deducted = Receipt::where('ref_contract_id', $invoice->ref_contract_id)->where('payment_channel', 3)->where('ref_type_id', 1)->where('paid_on_checkout', 1)->where('ref_status_id', '!=', 6)->latest()->get(); // ใบเสร็จค่าเช่าห้อง ที่ชำระโดย หักจากเงินประกัน (ไม่นับใบเสร็จที่ยกเลิก)
+        $receipt_rent_room_not_deducted = Receipt::where('ref_contract_id', $invoice->ref_contract_id)->where('payment_channel', '!=', 3)->where('ref_type_id', 1)->where('paid_on_checkout', 1)->where('ref_status_id', '!=', 6)->latest()->get(); // ใบเสร็จค่าเช่าห้อง ที่ชำระปกติ ไม่ หักจากเงินประกัน (ไม่นับใบเสร็จที่ยกเลิก)
+
+        $receipt_bad_debt_deducted = Receipt::where('ref_contract_id', $invoice->ref_contract_id)->where('payment_channel', 3)->where('ref_type_id', 4)->where('ref_status_id', '!=', 6)->latest()->first(); // ใบเสร็จย้ายออก ที่ชำระโดย หักจากเงินประกัน (ไม่นับใบเสร็จที่ยกเลิก)
+        $receipt_bad_debt_not_deducted = Receipt::where('ref_contract_id', $invoice->ref_contract_id)->where('payment_channel', '!=', 3)->where('ref_type_id', 4)->where('ref_status_id', '!=', 6)->latest()->first(); // ใบเสร็จย้ายออก ที่ชำระปกติ ไม่ หักจากเงินประกัน (ไม่นับใบเสร็จที่ยกเลิก)
+        
+        $invoice_contract = RentBill::where('ref_contract_id', $invoice->ref_contract_id)->where('ref_type_id', 6)->latest()->first(); // บิลเงินประกันคืนผู้เช่า
+
+        $data['invoice'] = $invoice;
+        $data['receipt_rent_room_deducted'] = $receipt_rent_room_deducted;
+        $data['receipt_rent_room_not_deducted'] = $receipt_rent_room_not_deducted;
+        $data['receipt_bad_debt_deducted'] = $receipt_bad_debt_deducted;
+        $data['receipt_bad_debt_not_deducted'] = $receipt_bad_debt_not_deducted;
+        $data['invoice_contract'] = $invoice_contract;
+
+        $data['branch'] = Branch::find(session("branch_id"));
+        $data['renter'] = Renter::find($invoice->room_for_rent->ref_renter_id);
+        $data['amount_thai'] = $this->convertToThaiBaht($invoice->total_amount);
+
+        // คำนวนยอดสรุปการย้ายออก เริ่ม
+            $receipt_rent_room_deducted_total = $receipt_rent_room_deducted->sum('total_amount') ?? 0; // ยอดใบเสร็จค่าเช่าห้อง ที่ชำระโดย หักจากเงินประกัน
+            $receipt_bad_debt_deducted_total = $receipt_bad_debt_deducted->total_amount ?? 0; // ยอดใบเสร็จย้ายออก ที่ชำระโดย หักจากเงินประกัน
+            $data['receipt_rent_room_deducted_total'] = $receipt_rent_room_deducted_total;
+            // $data['receipt_bad_debt_deducted_total'] = $receipt_bad_debt_deducted_total;
+            $cal = $invoice_contract->total_amount-$receipt_rent_room_deducted_total-$receipt_bad_debt_deducted_total; // บิลเงินประกันคืนผู้เช่า ลบ ยอดใบเสร็จ ที่ชำระโดย หักจากเงินประกัน
+            
+            $data['cal'] = $cal;
+            $data['amount_thai'] = $this->convertToThaiBaht(abs($cal));
+        // คำนวนยอดสรุปการย้ายออก จบ
+            return view('pdf/move-out-not-yet-recorded', $data);
+    }
+    public function overdue_invoice($room_id)
+    {
+        $data['setting_bill'] = Setting_bill::forRoom($room_id);
+        $invoice = RentBill::where('ref_room_id', $room_id)->whereIn('ref_status_id', [2, 4, 7])->get();
+        $data['invoice'] = $invoice;
+        $data['branch'] = Branch::find(session("branch_id"));
+        $data['renter'] = Renter::find($invoice[0]->room_for_rent->ref_renter_id);
+        foreach($invoice as $inv){
+            $amount_thai[$inv->id] = $this->convertToThaiBaht($inv->total_amount);
+        }
+        $data['amount_thai'] = $amount_thai;
+
+        return view('pdf/invoice-overdue', $data);
+    }
+    // พิมพ์หลายห้อง
+    public function invoice_many($invoice_id)
+    {
+        
+        // $invoice = RentBill::first();
+        $data['setting_bill'] = Setting_bill::forBranch(session("branch_id"));
+        $invoice_many = Rentbill::whereHas('room.floor.building', function ($query) {
+                                    $query->where('ref_branch_id', session("branch_id"));
+                                })
+                                ->where('ref_type_id', 1)
+                                ->where('ref_status_id', 7)
+                                ->with('room_for_rent.renter')->get();
+        $data['branch'] = Branch::find(session("branch_id"));
+        foreach ($invoice_many as $invoice) {
+            $invoice->thai_total_amount = $this->convertToThaiBaht($invoice->total_amount);
+        }
+        $data['invoice_many'] = $invoice_many;
+
+        // $data['renter'] = Renter::find($invoice->room_for_rent->ref_renter_id);
+        // $data['amount_thai'] = $this->convertToThaiBaht($invoice->total_amount);
+
+        return view('pdf/invoice-many', $data);
+
+        $invoice_id = RentBill::with('room_for_rent')->with('payment_list')->get();
+        $html_pdf = '';
+        $data = [];
+        foreach($invoice_id as $key => $id){
+            if(!@$id->room_for_rent){
+                continue;
+            }
+            if(!@$id->payment_list || count($id->payment_list) == 0){
+                continue;
+            }
+            
+            $data[]['invoice'] = $id;
+            $data[]['branch'] = Branch::find(session("branch_id"));
+            $data[]['renter'] = Renter::find($id->room_for_rent->ref_renter_id);
+            $data[]['amount_thai'] = $this->convertToThaiBaht($id->total_amount);
+
+
+            // $html_pdf .= $this->invoice($id->id).'<div style="page-break-before: always;"></div>';
+            // if($key == 1){
+            //     break;
+            // }
+        }
+        // return $data;
+        return view('pdf/invoice-many', ['data' => $data])->render();
+
+        return $html_pdf;
+    }
+    public function invoice_bill($invoice_id)
+    {
+        $results = RentBill::orderBy('rent_bills.id','DESC')
+                                ->join('room_for_rents', 'rent_bills.ref_room_for_rent_id', '=', 'room_for_rents.id')
+                                ->join('renters', 'room_for_rents.ref_renter_id', '=', 'renters.id')
+                                ->join('rooms', 'room_for_rents.ref_room_id', '=', 'rooms.id')
+                                ->join('floors', 'rooms.ref_floor_id', '=', 'floors.id')
+                                ->join('buildings', 'floors.ref_building_id', '=', 'buildings.id')
+                                ->where('buildings.ref_branch_id', session("branch_id"))
+                                ->where('rent_bills.ref_type_id', 1)
+                                ->distinct('rent_bills.id')
+                                ->select('rent_bills.*', 'renters.prefix' , DB::raw('CONCAT(renters.name, " ", COALESCE(renters.surname, "")) as renter_name'), 'rooms.name as room_name', 'rooms.rent')
+                                ->get();
+                                
+        $data['list_data'] = $results;
+
+        return view('pdf/invoice-all', $data);
+    }
+    // พิมพ์ ใบสรุปรายรับรายจ่าย
+    public function income_expenses_all(Request $request, $invoice_id)
+    {
+        $results = IncomeExpenses::viewable()->where('ref_branch_id', session("branch_id"))->orderBy('id','DESC')
+                                 ->with('receipt.bank')
+                                 ->filter($request)
+                                 ->get();
+
+        $data = $this->income_expenses_summary($request);
+        
+        $thaiMonths = [
+            'January' => 'มกราคม',
+            'February' => 'กุมภาพันธ์',
+            'March' => 'มีนาคม',
+            'April' => 'เมษายน',
+            'May' => 'พฤษภาคม',
+            'June' => 'มิถุนายน',
+            'July' => 'กรกฎาคม',
+            'August' => 'สิงหาคม',
+            'September' => 'กันยายน',
+            'October' => 'ตุลาคม',
+            'November' => 'พฤศจิกายน',
+            'December' => 'ธันวาคม',
+        ];
+
+        // หัวรายงาน: เดือนที่เลือก + ช่วงวันที่ (ไม่เลือกเดือน = ทั้งหมด)
+        [$fromDate, $toDate] = IncomeExpenses::filterDateRange($request);
+        if ($fromDate) {
+            $from = Carbon::parse($fromDate);
+            $to   = Carbon::parse($toDate);
+            $data['month_to'] = $thaiMonths[$from->format('F')] . '/' . $from->format('Y')
+                              . ' (วันที่ ' . $from->format('d/m/Y') . ' - ' . $to->format('d/m/Y') . ')';
+        } else {
+            $data['month_to'] = 'ทั้งหมด';
+        }
+        $data['name_branch'] = Branch::find(session("branch_id"))->name;
+        $data['list_data'] = $results;
+        return view('pdf/income-expenses-all', $data);
+    }
+
+    public function checkCarPDF($status)
+    {
+        $data['name_branch'] = Branch::find(session("branch_id"))->name;
+        
+        $results = Room::whereHas('floor.building', function ($query) {
+                            $query->where('ref_branch_id', session("branch_id"));
+                        });
+        // กำหนดสถานะตาม status
+        if ($status == '0') {
+            // ผู้เช่าเก่า
+            $roomStatus = [0];
+            $roomForRentStatus = [0];
+        } else {
+            // ผู้เช่าปัจจุบัน
+            $roomStatus = [2];
+            $roomForRentStatus = [1];
+            $results = $results->whereIn('status', $roomStatus);
+        }
+        
+        $results = $results->whereHas('room_for_rent_s', function($query) use ($roomForRentStatus) {
+                            $query->whereIn('status', $roomForRentStatus);
+                        })
+                        ->whereHas('room_for_rent_s.renter.vehicles')
+                        ->with(['room_for_rent_s' => function($query) use ($roomForRentStatus) {
+                            $query->whereIn('status', $roomForRentStatus);
+                        }, 'room_for_rent_s.renter.vehicles'])
+                        // ->orderBy('id', 'DESC')
+                        ->get();
+        $data['list_data'] = $results;
+        return view('pdf/checkcar', $data);
+    }
+
+    public function report_monthly_booking(Request $request)
+    {
+        $results = Receipt::orderBy('rooms.name', 'ASC')
+                            ->join('renters', 'receipts.ref_renter_id', '=', 'renters.id')
+                            ->join('rooms', 'receipts.ref_room_id', '=', 'rooms.id')
+                            ->join('room_for_rents', function($join) {
+                                $join->on('receipts.ref_room_id', '=', 'room_for_rents.ref_room_id')
+                                    ->whereColumn('receipts.ref_renter_id', '=', 'room_for_rents.ref_renter_id');
+                            })
+                            ->join('floors', 'rooms.ref_floor_id', '=', 'floors.id')
+                            ->join('buildings', 'floors.ref_building_id', '=', 'buildings.id')
+                            ->where('buildings.ref_branch_id', session("branch_id"))
+                            ->where('receipts.ref_type_id', 3)
+                            ->select(
+                                'receipts.*',
+                                'renters.prefix',
+                                DB::raw('CONCAT(renters.name, " ", COALESCE(renters.surname, "")) as renter_name'),
+                                'renters.booking_date',
+                                'room_for_rents.payment_method as payment_method',
+                                'room_for_rents.date_stay as date_stay',
+                                'rooms.name as room_name',
+                                'rooms.rent'
+                            )
+                            ->distinct('receipts.id');
+
+                        // ตรวจสอบว่า $request->month มีค่าและอยู่ในรูปแบบที่ถูกต้อง
+        if (!empty($request->month) && preg_match('/^\d{4}-\d{2}$/', $request->month)) {
+            [$year, $month] = explode('-', $request->month);
+            $results = $results->whereYear('renters.booking_date', $year)
+                            ->whereMonth('renters.booking_date', $month);
+        }
+
+        $results = $results->get();
+
+        $data['list_data'] = $results;
+
+        return view('pdf/report-monthlyBooking', $data);
+    }
+    public function report_view_overview(Request $request)
+    {
+        $results = ReportController::view_overview_query($request)->get(); // บิลของเดือนที่เลือก (เหมือนตาราง)
+        $data['list_data'] = $results;
+
+        return view('pdf/report-viewOverview', $data);
+    }
+    public function report_rent_bill(Request $request)
+    {
+        // $results = Receipt::orderBy('rooms.id','ASC')
+        //                         ->join('rent_bills', 'receipts.ref_rent_bill_id', '=', 'rent_bills.id')
+        //                         ->join('renters', 'receipts.ref_renter_id', '=', 'renters.id')
+        //                         ->join('rooms', 'receipts.ref_room_id', '=', 'rooms.id')
+        //                         ->join('floors', 'rooms.ref_floor_id', '=', 'floors.id')
+        //                         ->join('buildings', 'floors.ref_building_id', '=', 'buildings.id')
+        //                         ->where('buildings.ref_branch_id', session("branch_id"))
+        //                         ->where('rent_bills.ref_type_id', 1)
+        //                         ->where('rent_bills.ref_status_id', 5)
+        //                         ->distinct('receipts.id')
+        //                         ->select('receipts.*','rent_bills.water_amount','rent_bills.electricity_amount', 'renters.prefix' , DB::raw('CONCAT(renters.name, " ", COALESCE(renters.surname, "")) as renter_name'), 'rooms.name as room_name', 'rooms.id as room_id', 'rooms.rent', 'renters.phone');
+        
+        // if (!empty($request->month) && preg_match('/^\d{4}-\d{2}$/', $request->month)) {
+        //     [$year, $month] = explode('-', $request->month);
+        //     $results = $results->where('rent_bills.year', $year)
+        //                     ->where('rent_bills.month', $month);
+        // }
+        
+        $results = Receipt::orderBy(
+                                Room::select('name')
+                                    ->whereColumn('rooms.id', 'receipts.ref_room_id')
+                                    ->limit(1)
+                            )
+                            ->whereHas('room.floor.building', function ($query) {
+                                $query->where('ref_branch_id', session("branch_id"));
+                            })
+                            ->whereHas('invoice', function ($query) {
+                                $query->where('ref_type_id', 1);
+                            });
+        
+        if (!empty($request->month) && preg_match('/^\d{4}-\d{2}$/', $request->month)) {
+            // [$year, $month] = explode('-', $request->month);
+            $results = $results->whereHas('invoice', function ($query) use ($request) {
+                [$year, $month] = explode('-', $request->month);
+                                $query->where('year', $year)
+                                        ->where('month', $month);
+                            });
+        }
+        // dd($results);
+        $data['list_data'] = $results->get();
+
+        return view('pdf/report-rentBill', $data);
+    }
+    public function report_move_in(Request $request)
+    {
+        $results = Contract::orderBy('id','ASC')
+                            ->whereHas('room.floor.building', function ($query) { // เฉพาะสาขาที่เลือก (เหมือน move_in_datatable)
+                                $query->where('ref_branch_id', session("branch_id"));
+                            });
+
+        if (!empty($request->month) && preg_match('/^\d{4}-\d{2}$/', $request->month)) {
+            [$year, $month] = explode('-', $request->month);
+            $results = $results->whereYear('created_at', $year)
+                                ->whereMonth('created_at', $month);
+        }
+
+        $results = $results->get();
+
+        $data['list_data'] = $results;
+
+        return view('pdf/report-moveIn', $data);
+    }
+    public function report_bad_debt(Request $request)
+    {
+        // ข้อมูลชุดเดียวกับตาราง (ใบเสร็จย้ายออกแบบหนี้สูญ ตามเดือนที่ออกใบเสร็จ)
+        $data['list_data'] = ReportController::bad_debt_query($request)->get();
+
+        return view('pdf/report-badDebt', $data);
+    }
+    
+    // public function receipt()
+    // {
+
+    //     $html = view('pdf/receipt')->render();
+
+    //     // $pdf = new \Mpdf\Mpdf();
+    //     $pdf = new \Mpdf\Mpdf([
+    //         'default_font_size' => 10,
+    //         'default_font' => 'sarabun',
+    //         'margin_top' => 3,
+    //         'margin_left' => 3
+    //     ]);
+    //     $pdf->autoScriptToLang = true;
+    //     $pdf->autoLangToFont = true;
+    //     $pdf->WriteHTML($html);
+    //     $pdf->Output();
+    // }
+    private function convertToThaiBaht($number)
+    {
+        $number = number_format($number, 2, '.', '');
+        [$int, $dec] = explode('.', $number);
+
+        $result = $this->readThaiNumber($int) . 'บาท';
+
+        if ($dec == '00') {
+            $result .= 'ถ้วน';
+        } else {
+            $result .= $this->readThaiNumber($dec) . 'สตางค์';
+        }
+        if($result == "บาทถ้วน"){
+            $result = "ศูนย์$result";
+        }
+        return $result;
+    }
+    public function readThaiNumber($number)
+    {
+        $is_negative = $number < 0;
+        $number = abs((int)$number);
+
+        $position_call = ["", "สิบ", "ร้อย", "พัน", "หมื่น", "แสน", "ล้าน"];
+        $number_call = ["", "หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า"];
+        $number = (string)$number;
+
+        $result = '';
+        $len = strlen($number);
+
+        for ($i = 0; $i < $len; $i++) {
+            $num = $number[$i];
+            $pos = $len - $i - 1;
+
+            if ($num == 0) continue;
+
+            if ($pos == 0 && $num == 1 && $len > 1) {
+                $result .= 'เอ็ด';
+            } elseif ($pos == 1 && $num == 2) {
+                $result .= 'ยี่' . $position_call[$pos];
+            } elseif ($pos == 1 && $num == 1) {
+                $result .= $position_call[$pos];
+            } else {
+                $result .= $number_call[$num] . $position_call[$pos];
+            }
+        }
+
+        return $is_negative ? 'ลบ' . $result : $result;
+    }
+
+
+}

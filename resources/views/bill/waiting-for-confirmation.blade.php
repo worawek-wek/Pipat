@@ -1,0 +1,197 @@
+{{-- Modal รอคอนเฟิร์ม --}}
+
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between">
+        <div class="card-title mb-0">
+            <h5 class="mb-0">รายละเอียด</h5>
+            {{-- <small class="text-muted">เดือนพฤษภาคม 2024</small> --}}
+        </div>
+    </div>
+    <div class="card-body">
+        <ul class="p-0 m-0">
+            <li class="d-flex mb-3">
+                <div class="avatar flex-shrink-0 me-4">
+                    <span class="avatar-initial rounded bg-label-warning"><i
+                            class="ti ti-businessplan ti-26px"></i></span>
+                </div>
+                <div
+                    class="d-flex w-100 flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="me-2">
+                        <h6 class="mb-0 fw-normal">ยอดรอคอนเฟิร์ม</h6>
+                    </div>
+                    <div class="user-progress">
+                        <h6 class="text-warning mb-0"><span class="detail_confirm_by_employee"></span></h6>
+                    </div>
+                </div>
+            </li>
+            <li class="d-flex mb-3">
+                <div class="avatar flex-shrink-0 me-4">
+                    <span class="avatar-initial rounded bg-label-warning"><i
+                            class="ti ti-currency-dollar ti-26px"></i></span>
+                </div>
+                <div
+                    class="d-flex w-100 flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="me-2">
+                        <h6 class="mb-0 fw-normal">ยอดรวมในบัญชี ก่อนคอนเฟิร์ม</h6>
+                    </div>
+                    <div class="user-progress">
+                        <h6 class="text-warning mb-0"><span class="confirm_by_ceo"></span></h6>
+                    </div>
+                </div>
+            </li>
+            <li class="d-flex mb-3">
+                <div class="avatar flex-shrink-0 me-4">
+                    <span class="avatar-initial rounded bg-label-success"><i
+                            class="ti ti-database ti-26px"></i></span>
+                </div>
+                <div
+                    class="d-flex w-100 flex-wrap align-items-center justify-content-between gap-2">
+                    <div class="me-2">
+                        <h6 class="mb-0 fw-normal">ยอดรวมในบัญชี หลังคอนเฟิร์ม</h6>
+                    </div>
+                    <div class="user-progress">
+                        <h6 class="text-success mb-0"> <span class="confirm_by_employee_confirm_by_ceo"></span></h6>
+                    </div>
+                </div>
+            </li>
+            
+        </ul>
+        <div class="card card-body border-0 shadow-none py-2">
+            <div
+                class="d-flex w-100 flex-wrap align-items-center justify-content-between gap-2">
+                <h5>บิลรอคอนเฟิร์ม</h5>
+            </div>
+            {{-- คำอธิบายว่าใบเสร็จอะไรถูกนำมาแสดง (ให้ตรงกับ BillController@waiting_for_confirmation) --}}
+            <div class="text-muted mb-3" style="white-space: normal; font-weight: 400;">
+                <i class="ti ti-info-circle me-1"></i>ใบเสร็จที่แสดง: บิลค่าเช่าห้อง, บิลค่าประกันห้อง, บิลค่าจองห้อง, ใบย้ายออก, ใบเสร็จย้ายห้อง
+                <br><i class="ti ti-info-circle me-1"></i>ยอด<span class="text-danger">ติดลบ</span> = ใบย้ายออกที่คืนเงินประกันให้ผู้เช่า
+            </div>
+            <div class="table-responsive">
+                <table class="table table-bordered text-nowrap">
+                    <thead>
+                        <tr class=" table-info">
+                            <th class="control sorting_disabled dtr-hidden" rowspan="1"
+                                colspan="1" style="width: 0px; display: none;"
+                                aria-label=""></th>
+                            <th class="sorting_disabled dt-checkboxes-cell dt-checkboxes-select-all_2"
+                                rowspan="1" colspan="1" style="width: 18px;"
+                                data-col="1" aria-label="">
+                                <input type="checkbox" class="form-check-input">
+                            </th>
+                            <th class=""
+                                rowspan="1" colspan="1" style="width: 18px;"
+                                data-col="1" aria-label="">
+                                #
+                            </th>
+                            <th class="text-center" tabindex="0" style="width: 40px;">
+                                ห้อง
+                            </th>
+                            <th class="text-center">
+                                ผู้เช่า
+                            </th>
+                            <th class="text-center">
+                                ประเภท
+                            </th>
+                            <th class="text-center">
+                                ช่องทาง
+                            </th>
+                            <th class="text-center">
+                                จำนวนเงินรวม
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @php
+                            $num = 1;
+                        @endphp
+                        @forelse ($list_data as $key => $row_2)
+                            {{-- <tr class="odd" style="cursor: pointer" data-bs-toggle="modal" data-bs-target="#invoice" onclick="view({{ $row_2->id }},'detail')"> --}}
+                            <tr class="odd">
+                                <td class="dt-checkboxes-cell">
+                                    {{-- สิทธิ์ยืนยันแยกตามประเภทใบเสร็จ (BillController@change_status_bill_receipt เช็คซ้ำฝั่งเซิร์ฟเวอร์) --}}
+                                    <input type="checkbox" class="dt-checkboxes form-check-input ids_receipt" value="{{ $row_2->id }}"
+                                           @cannot('permission', \App\Models\Permission::confirm_payment_for_receipt_type($row_2->ref_type_id)) disabled title="ไม่มีสิทธิ์ยืนยันการชำระเงินของใบเสร็จประเภทนี้" @endcannot>
+                                </td>
+                                <td class="  dt-checkboxes-cell">
+                                    {{ $num++ }}
+                                </td>
+                                <td class="text-center">{{ $row_2->room->name }}</td>
+                                <td class="text-center"><span class="text-truncate">{{ $row_2->renter->fullName() }}</span>
+                                </td>
+                                <td class="text-center">
+                                    <span class="text-truncate">{{ $type[$row_2->ref_type_id] ?? '' }}</span>
+                                </td>
+                                <td class="text-center">
+                                    <span class="text-truncate">{{ $payment_channel[$row_2->payment_channel] }}</span>
+                                </td>
+                                <td class="text-center">
+                                    {{-- ยอดเงินเข้าบัญชี: ใบย้ายออกที่คืนเงินประกัน = ติดลบ (เงินออก) --}}
+                                    <span class="text-truncate {{ $row_2->cash_in_amount < 0 ? 'text-danger' : '' }}">{{ money_format_th($row_2->cash_in_amount) }}</span>
+                                </td>
+                                {{-- <td class="text-center">
+                                    <button class="btn btn-danger" onclick="changeStatusBill({{ $row_2->invoice->id }},3,'ยกเลิกใบเสร็จ')">
+                                        <span>
+                                            <i class="ti-md ti ti-x"></i>
+                                            <b class="dam">ยกเลิกใบเสร็จ</b>
+                                        </span>
+                                    </button>
+                                </td> --}}
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="20" class="p-0">
+                                    @include('layout/empty-state', ['title' => 'ไม่พบรายการรอคอนเฟิร์ม'])
+                                </td>
+                            </tr>
+                        @endforelse
+                        <tr class="bg-label-warning">
+                            <th class="text-center" colspan="6">ยอดรวม</th>
+                            <th class="text-center text-warning detail_confirm_by_employee"></th>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    $(document).ready(function () {
+        // เมื่อคลิกที่ checkbox ใน <th>
+        $('.dt-checkboxes-select-all_2 input[type="checkbox"]').on('change', function () {
+            // ตรวจสอบสถานะของ checkbox ใน <th>
+            var isChecked = $(this).prop('checked');
+            
+            // ทำให้ checkbox ทุกอันใน <td> ถูกเช็คหรือยกเลิกการเช็ค (ข้ามแถวที่ไม่มีสิทธิ์ยืนยัน ซึ่งถูก disabled ไว้)
+            $('td.dt-checkboxes-cell input[type="checkbox"]:enabled').prop('checked', isChecked);
+            checkNoChecked();
+        });
+
+        // เมื่อคลิกที่ checkbox ใน <td> (ตรวจสอบสถานะของทุก checkbox)
+        $('td.dt-checkboxes-cell input[type="checkbox"]').on('change', function () {
+            // ตรวจสอบว่า checkbox ใน <td> ถูกเช็คหรือไม่
+            var allChecked = $('td.dt-checkboxes-cell input[type="checkbox"]:enabled').length === $('td.dt-checkboxes-cell input[type="checkbox"]:checked').length;
+            
+            // ถ้าทุก checkbox ใน <td> ถูกเช็ค จะทำให้ checkbox ใน <th> ถูกเช็ค
+            $('.dt-checkboxes-select-all_2 input[type="checkbox"]').prop('checked', allChecked);
+            checkNoChecked();
+        });
+        
+    });
+    checkNoChecked();
+    function floorChecked() {
+        $('.dt-checkboxes-select-all_2 input[type="checkbox"]').prop('checked', true);
+            $('td.dt-checkboxes-cell input[type="checkbox"]:enabled').prop('checked', true);
+            checkNoChecked();
+        // });
+    }
+    function checkNoChecked() {
+        if ($('td.dt-checkboxes-cell input[type="checkbox"]:checked').length === 0) {
+        // ทำให้ปุ่มถูก disabled
+            $('#edit-rent').prop('disabled', true);
+        } else {
+            // ถ้ามี checkbox ถูกเช็ค ให้เปิดใช้งานปุ่ม
+            $('#edit-rent').prop('disabled', false);
+        }
+    }
+</script>
